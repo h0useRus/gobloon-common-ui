@@ -1,7 +1,8 @@
 //! A picture of a device with callouts: the picture in the middle, a column of cards on each
-//! side, and an elbow leader line from every card to its spot on the picture. Each card can be
-//! hovered, clicked and dropped on (`Response::dnd_release_payload`), and with
-//! [`DevicePicture::movable_cards`] dragged to another height or the other side.
+//! side (and a row above and below when cards go there), and an elbow leader line from every
+//! card to its spot on the picture. Each card can be hovered, clicked and dropped on
+//! (`Response::dnd_release_payload`), and with [`DevicePicture::movable_cards`] dragged to
+//! another place: up or down a column, along a row, or to another side.
 //!
 //! The app brings the picture (any [`egui::Image`]: a photo or a rasterized drawing), its size in
 //! the units the spots use (pixels of a photo, the viewBox of a drawing) and the cards' texts.
@@ -9,13 +10,15 @@
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
 use crate::theme::accent;
-use crate::tokens::{RADIUS, SPACE_S, SPACE_XS};
+use crate::tokens::{RADIUS, SPACE_L, SPACE_S, SPACE_XS};
 
-/// Which column a card goes to.
+/// Where a card goes: a column beside the picture or a row over or under it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CalloutSide {
     Left,
     Right,
+    Top,
+    Bottom,
 }
 
 /// One card and its spot.
@@ -32,8 +35,9 @@ pub struct Callout {
     pub group: Option<String>,
     /// Drawn in the accent color (the control is held now, or selected).
     pub lit: bool,
-    /// The card's top, in picture units, when it was placed by hand (it may lie above or below
-    /// the picture); `None` = as near its spot's height as the cards above allow.
+    /// Where the card was placed by hand, in picture units: its top in a column (it may lie
+    /// above or below the picture), its left in a row; `None` = as near its spot as the cards
+    /// before it allow.
     pub place: Option<f32>,
 }
 
@@ -47,7 +51,7 @@ pub struct PictureResponse {
     /// Where the picture is drawn and how picture units map onto the screen.
     pub picture: Rect,
     pub scale: f32,
-    /// A card dropped this frame after a drag: which, its side and its top in picture units
+    /// A card dropped this frame after a drag: which, its side and where in picture units
     /// (for [`Callout::place`]).
     pub moved: Option<(usize, CalloutSide, f32)>,
 }
@@ -72,6 +76,7 @@ pub struct DevicePicture<'a> {
     callouts: &'a [Callout],
     caption: Option<&'a str>,
     max_height: f32,
+    extent: Option<Rect>,
     draggable: bool,
     movable_cards: bool,
 }
@@ -95,6 +100,7 @@ impl<'a> DevicePicture<'a> {
             callouts,
             caption: None,
             max_height: f32::INFINITY,
+            extent: None,
             draggable: false,
             movable_cards: false,
         }
@@ -109,6 +115,14 @@ impl<'a> DevicePicture<'a> {
     /// The picture is never taller than this (the cards may still reach further).
     pub fn max_height(mut self, height: f32) -> Self {
         self.max_height = height;
+        self
+    }
+
+    /// What has to show in the middle, in picture units, when the app draws things beside the
+    /// picture (controls moved off it): the picture is made smaller to leave room for them, and
+    /// the cards' lines bend just outside this area. Default: the picture.
+    pub fn extent(mut self, extent: Rect) -> Self {
+        self.extent = Some(extent);
         self
     }
 
@@ -130,10 +144,13 @@ impl<'a> DevicePicture<'a> {
         let width = ui.available_width();
         let column = (width * 0.26).clamp(COLUMN_MIN, COLUMN_MAX);
         let middle = (width - 2.0 * (column + SPACE_S)).max(80.0);
-        let scale = (middle / self.size.x)
-            .min(self.max_height / self.size.y)
+        let extent = self
+            .extent
+            .unwrap_or(Rect::from_min_size(Pos2::ZERO, self.size));
+        let scale = (middle / extent.width().max(1.0))
+            .min(self.max_height / extent.height().max(1.0))
             .max(0.01);
-        let shown = self.size * scale;
+        let shown_size = extent.size() * scale;
 
         let small = FontId::proportional(ui.text_style_height(&egui::TextStyle::Small) + 1.0);
         let body = egui::TextStyle::Body.resolve(ui.style());
@@ -142,21 +159,49 @@ impl<'a> DevicePicture<'a> {
         let pad = SPACE_XS + 2.0;
         let card_h = |c: &Callout| title_h + c.lines.len() as f32 * line_h + 2.0 * pad;
         let group_h = line_h + SPACE_XS;
+        let caption_h = if self.caption.is_some() {
+            line_h + SPACE_S
+        } else {
+            0.0
+        };
+        let on = |side: CalloutSide| -> Vec<usize> {
+            (0..self.callouts.len())
+                .filter(|&i| self.callouts[i].side == side)
+                .collect()
+        };
+        let row_h = |ids: &[usize]| {
+            ids.iter()
+                .map(|&i| card_h(&self.callouts[i]))
+                .fold(0.0, f32::max)
+        };
+        let (top_row, bottom_row) = (on(CalloutSide::Top), on(CalloutSide::Bottom));
+        let top_h = row_h(&top_row);
+        let bottom_h = row_h(&bottom_row);
+        // Offsets from the widget's top left: the shown area (the picture and whatever is drawn
+        // beside it) centered under the top row, picture unit 0,0 where it falls in it.
+        let shown_top = if top_row.is_empty() {
+            0.0
+        } else {
+            top_h + SPACE_L
+        };
+        let shown_left = (width - shown_size.x) / 2.0;
+        let origin = Vec2::new(
+            shown_left - extent.min.x * scale,
+            shown_top - extent.min.y * scale,
+        );
 
         // Cards stacked per side in the order of their spots, each as near its spot's height
         // as the cards above allow; a card placed by hand stays where it was put and the others
         // go around it.
         let want = |c: &Callout| match c.place {
-            Some(y) => (y * scale).max(0.0),
-            None => c.at.y * scale - card_h(c) / 2.0,
+            Some(y) => (origin.y + y * scale).max(shown_top),
+            None => origin.y + c.at.y * scale - card_h(c) / 2.0,
         };
         let mut tops = vec![0.0; self.callouts.len()];
         let mut heading = vec![false; self.callouts.len()];
-        let mut bottom = shown.y;
+        let mut bottom = shown_top + shown_size.y + caption_h;
         for side in [CalloutSide::Left, CalloutSide::Right] {
-            let mut order: Vec<usize> = (0..self.callouts.len())
-                .filter(|&i| self.callouts[i].side == side)
-                .collect();
+            let mut order = on(side);
             order.sort_by(|&a, &b| {
                 let (a, b) = (&self.callouts[a], &self.callouts[b]);
                 want(a).total_cmp(&want(b))
@@ -168,7 +213,7 @@ impl<'a> DevicePicture<'a> {
                 .filter(|c| c.place.is_some())
                 .map(|c| (want(c), want(c) + card_h(c)))
                 .collect();
-            let mut next = 0.0f32;
+            let mut next = shown_top;
             let mut last_group: Option<&str> = None;
             for &i in &order {
                 let c = &self.callouts[i];
@@ -196,24 +241,65 @@ impl<'a> DevicePicture<'a> {
             }
             bottom = bottom.max(next);
         }
-        let caption_h = if self.caption.is_some() {
-            line_h + SPACE_S
-        } else {
-            0.0
+        // The rows above and below: cards side by side in the order of their spots, each as
+        // near over (under) its spot as the cards before allow, narrower when many.
+        let bottom_top = bottom + SPACE_L;
+        let row_card = |n: usize| {
+            column.min((width - n.saturating_sub(1) as f32 * SPACE_XS) / n.max(1) as f32)
         };
-        let (rect, response) = ui.allocate_exact_size(
-            Vec2::new(width, bottom.max(shown.y + caption_h)),
-            Sense::hover(),
-        );
-        let picture = Rect::from_min_size(
-            Pos2::new(rect.center().x - shown.x / 2.0, rect.top()),
-            shown,
-        );
+        let mut lefts = vec![0.0; self.callouts.len()];
+        for ids in [&top_row, &bottom_row] {
+            let w = row_card(ids.len());
+            let want_x = |c: &Callout| match c.place {
+                Some(x) => (origin.x + x * scale).clamp(0.0, (width - w).max(0.0)),
+                None => origin.x + c.at.x * scale - w / 2.0,
+            };
+            let mut order = ids.clone();
+            order.sort_by(|&a, &b| want_x(&self.callouts[a]).total_cmp(&want_x(&self.callouts[b])));
+            let placed: Vec<f32> = order
+                .iter()
+                .map(|&i| &self.callouts[i])
+                .filter(|c| c.place.is_some())
+                .map(want_x)
+                .collect();
+            let mut next = 0.0f32;
+            for &i in &order {
+                let c = &self.callouts[i];
+                if c.place.is_some() {
+                    lefts[i] = want_x(c);
+                    continue;
+                }
+                let mut x = want_x(c).max(next);
+                while let Some(&start) = placed
+                    .iter()
+                    .find(|&&start| x < start + w + SPACE_XS && x + w + SPACE_XS > start)
+                {
+                    x = start + w + SPACE_XS;
+                }
+                lefts[i] = x;
+                next = x + w + SPACE_XS;
+            }
+            // Past the right edge: the row moves back left as far as it can.
+            let over = next - SPACE_XS - width;
+            if over > 0.0 {
+                for &i in order.iter().filter(|&&i| self.callouts[i].place.is_none()) {
+                    lefts[i] = (lefts[i] - over).max(0.0);
+                }
+            }
+        }
+        let height = if bottom_row.is_empty() {
+            bottom
+        } else {
+            bottom_top + bottom_h
+        };
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+        let picture = Rect::from_min_size(rect.min + origin, self.size * scale);
+        let shown = Rect::from_min_size(rect.min + Vec2::new(shown_left, shown_top), shown_size);
         self.image.paint_at(ui, picture);
         let painter = ui.painter_at(rect.expand(SPOT_RADIUS));
         if let Some(caption) = self.caption {
             painter.text(
-                Pos2::new(picture.center().x, picture.bottom() + SPACE_XS),
+                Pos2::new(shown.center().x, shown.bottom() + SPACE_XS),
                 Align2::CENTER_TOP,
                 caption,
                 small.clone(),
@@ -242,16 +328,26 @@ impl<'a> DevicePicture<'a> {
         let mut hovered = None;
         let mut dragging = None;
         let mut moved = None;
-        let column_x = |side: CalloutSide| match side {
-            CalloutSide::Left => rect.left(),
-            CalloutSide::Right => rect.right() - column,
+        let card_rect = |side: CalloutSide, i: usize, h: f32| match side {
+            CalloutSide::Left => {
+                Rect::from_min_size(rect.min + Vec2::new(0.0, tops[i]), Vec2::new(column, h))
+            }
+            CalloutSide::Right => Rect::from_min_size(
+                rect.min + Vec2::new(width - column, tops[i]),
+                Vec2::new(column, h),
+            ),
+            CalloutSide::Top => Rect::from_min_size(
+                rect.min + Vec2::new(lefts[i], top_h - h),
+                Vec2::new(row_card(top_row.len()), h),
+            ),
+            CalloutSide::Bottom => Rect::from_min_size(
+                rect.min + Vec2::new(lefts[i], bottom_top),
+                Vec2::new(row_card(bottom_row.len()), h),
+            ),
         };
         for (i, c) in self.callouts.iter().enumerate() {
             let mut side = c.side;
-            let mut card = Rect::from_min_size(
-                Pos2::new(column_x(side), rect.top() + tops[i]),
-                Vec2::new(column, card_h(c)),
-            );
+            let mut card = card_rect(side, i, card_h(c));
             let spot = picture.min + c.at.to_vec2() * scale;
             let spot_rect = Rect::from_center_size(spot, Vec2::splat(SPOT_RADIUS * 3.0));
             let id = self.id.with(i);
@@ -265,23 +361,56 @@ impl<'a> DevicePicture<'a> {
                 if card_response.drag_started()
                     && let Some(p) = card_response.interact_pointer_pos()
                 {
-                    ui.data_mut(|d| d.insert_temp(grab_id, p.y - card.top()));
+                    ui.data_mut(|d| d.insert_temp(grab_id, p - card.min));
                 }
                 if (card_response.dragged() || card_response.drag_stopped())
                     && let Some(p) = ui.ctx().pointer_latest_pos()
                 {
-                    let grab = ui.data(|d| d.get_temp::<f32>(grab_id)).unwrap_or(0.0);
-                    side = if p.x < rect.center().x {
+                    let grab = ui.data(|d| d.get_temp::<Vec2>(grab_id)).unwrap_or_default();
+                    // Above or below the picture between the columns: a row; else a column.
+                    let between = p.x > rect.left() + column && p.x < rect.right() - column;
+                    side = if between && p.y < shown.top() {
+                        CalloutSide::Top
+                    } else if between && p.y > shown.bottom() {
+                        CalloutSide::Bottom
+                    } else if p.x < rect.center().x {
                         CalloutSide::Left
                     } else {
                         CalloutSide::Right
                     };
+                    let w = match side {
+                        CalloutSide::Left | CalloutSide::Right => column,
+                        CalloutSide::Top | CalloutSide::Bottom => {
+                            let row = if side == CalloutSide::Top {
+                                &top_row
+                            } else {
+                                &bottom_row
+                            };
+                            row_card(row.len() + usize::from(side != c.side))
+                        }
+                    };
+                    let grab_x = grab.x.min(w - SPACE_XS).max(0.0);
+                    let x = match side {
+                        CalloutSide::Left => rect.left(),
+                        CalloutSide::Right => rect.right() - column,
+                        CalloutSide::Top | CalloutSide::Bottom => {
+                            (p.x - grab_x).clamp(rect.left(), (rect.right() - w).max(rect.left()))
+                        }
+                    };
                     card = Rect::from_min_size(
-                        Pos2::new(column_x(side), (p.y - grab).max(rect.top())),
-                        card.size(),
+                        Pos2::new(x, (p.y - grab.y).max(rect.top())),
+                        Vec2::new(w, card.height()),
                     );
                     if card_response.drag_stopped() {
-                        moved = Some((i, side, (card.top() - rect.top()) / scale));
+                        let at = match side {
+                            CalloutSide::Left | CalloutSide::Right => {
+                                (card.top() - picture.top()) / scale
+                            }
+                            CalloutSide::Top | CalloutSide::Bottom => {
+                                (card.left() - picture.left()) / scale
+                            }
+                        };
+                        moved = Some((i, side, at));
                     } else {
                         dragging = Some(i);
                     }
@@ -333,18 +462,31 @@ impl<'a> DevicePicture<'a> {
                     weak,
                 );
             }
-            // Leader: out of the card's inner edge to an elbow beside the picture, then to the spot.
-            let (start, elbow_x) = match sides[i] {
-                CalloutSide::Left => (
-                    Pos2::new(card.right(), card.top() + pad + title_h / 2.0),
-                    picture.left().min(card.right() + SPACE_S) - SPACE_XS,
-                ),
-                CalloutSide::Right => (
-                    Pos2::new(card.left(), card.top() + pad + title_h / 2.0),
-                    picture.right().max(card.left() - SPACE_S) + SPACE_XS,
-                ),
+            // Leader: out of the card's edge facing the picture to an elbow just outside what
+            // is shown, then to the spot.
+            let title_y = card.top() + pad + title_h / 2.0;
+            let (start, elbow) = match sides[i] {
+                CalloutSide::Left => {
+                    let start = Pos2::new(card.right(), title_y);
+                    let x = shown.left().min(card.right() + SPACE_S) - SPACE_XS;
+                    (start, Pos2::new(x, start.y))
+                }
+                CalloutSide::Right => {
+                    let start = Pos2::new(card.left(), title_y);
+                    let x = shown.right().max(card.left() - SPACE_S) + SPACE_XS;
+                    (start, Pos2::new(x, start.y))
+                }
+                CalloutSide::Top => {
+                    let start = Pos2::new(card.center().x, card.bottom());
+                    let y = shown.top().max(card.bottom() + SPACE_S) - SPACE_XS;
+                    (start, Pos2::new(start.x, y))
+                }
+                CalloutSide::Bottom => {
+                    let start = Pos2::new(card.center().x, card.top());
+                    let y = shown.bottom().min(card.top() - SPACE_S) + SPACE_XS;
+                    (start, Pos2::new(start.x, y))
+                }
             };
-            let elbow = Pos2::new(elbow_x, start.y);
             let width = if c.lit || hot { 1.6 } else { 1.0 };
             painter.line(vec![start, elbow, spot], Stroke::new(width, color));
             painter.circle(

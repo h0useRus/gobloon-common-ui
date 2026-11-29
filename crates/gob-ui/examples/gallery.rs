@@ -255,7 +255,8 @@ impl Gallery {
                 "B2",
                 Some("Base buttons"),
             ),
-            (140.0, 250.0, gob_ui::CalloutSide::Right, "Wheel", None),
+            (140.0, 250.0, gob_ui::CalloutSide::Bottom, "Wheel", None),
+            (100.0, 10.0, gob_ui::CalloutSide::Top, "Antenna", None),
         ];
         let callouts: Vec<gob_ui::Callout> = spots
             .iter()
