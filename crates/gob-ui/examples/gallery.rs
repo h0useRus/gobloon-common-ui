@@ -49,6 +49,7 @@ struct Gallery {
     level: f32,
     text: String,
     note: String,
+    color: [u8; 3],
     code: String,
     dialog: bool,
     window: bool,
@@ -72,6 +73,7 @@ impl Default for Gallery {
             level: 0.5,
             text: "Text field".into(),
             note: "Editable text: click to edit".into(),
+            color: [0x3c, 0xb3, 0x71],
             code: "-- Lua with line numbers
 local speed = script.float{ name = \"Speed\", default = 1 }
 if speed.value > 0.5 then log(\"fast\") end
@@ -162,6 +164,7 @@ impl eframe::App for Gallery {
             ui.horizontal(|ui| {
                 gob_ui::icon_button(ui, true, icon::TRASH, "Icon button");
                 gob_ui::icon_button_colored(ui, true, icon::WARNING, gob_ui::RED, "Colored icon");
+                gob_ui::color_button(ui, &mut self.color, "Color button");
                 gob_ui::icon_badge_button(
                     ui,
                     true,

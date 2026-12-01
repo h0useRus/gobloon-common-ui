@@ -127,6 +127,21 @@ pub fn icon_button(ui: &mut egui::Ui, enabled: bool, glyph: &str, tooltip: &str)
     .on_hover_text(tooltip)
 }
 
+/// Color swatch as tall as text fields that opens a color picker below it; `changed` on every
+/// frame the picked color moves (a drag in the picker changes it continuously).
+pub fn color_button(ui: &mut egui::Ui, rgb: &mut [u8; 3], tooltip: &str) -> egui::Response {
+    let h = ui.spacing().interact_size.y;
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size = Vec2::new(h * 2.0, h);
+        ui.visuals_mut().widgets.inactive.corner_radius = RADIUS.into();
+        ui.visuals_mut().widgets.hovered.corner_radius = RADIUS.into();
+        ui.visuals_mut().widgets.active.corner_radius = RADIUS.into();
+        egui::color_picker::color_edit_button_srgb(ui, rgb)
+    })
+    .inner
+    .on_hover_text(tooltip)
+}
+
 /// Icon in the theme's warning color that only explains itself in a tooltip: a phrase the
 /// speech model cannot hear, an action shared with other places.
 pub fn warn_mark(ui: &mut egui::Ui, glyph: &str, tooltip: &str) -> egui::Response {
