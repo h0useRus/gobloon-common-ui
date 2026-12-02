@@ -11,3 +11,4 @@ egui-phosphor.workspace = true
 
 [dev-dependencies]
 eframe.workspace = true
+egui_kittest = "0.37"

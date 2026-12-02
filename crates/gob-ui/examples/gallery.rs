@@ -48,6 +48,7 @@ struct Gallery {
     count: i32,
     level: f32,
     text: String,
+    search: String,
     note: String,
     color: [u8; 3],
     code: String,
@@ -72,6 +73,7 @@ impl Default for Gallery {
             count: 4,
             level: 0.5,
             text: "Text field".into(),
+            search: String::new(),
             note: "Editable text: click to edit".into(),
             color: [0x3c, 0xb3, 0x71],
             code: "-- Lua with line numbers
@@ -155,6 +157,7 @@ impl eframe::App for Gallery {
             });
             gob_ui::slider(ui, &mut self.level, 0.0..=1.0, 0.01, "");
             ui.add(gob_ui::text_field(&mut self.text));
+            gob_ui::search_field(ui, &mut self.search, "Search", "Clear", 220.0);
             ui.add(EditableText::new(&mut self.note, "note").hint("A note"));
             ui.add(
                 gob_ui::CodeEditor::new(&mut self.code, "code")
