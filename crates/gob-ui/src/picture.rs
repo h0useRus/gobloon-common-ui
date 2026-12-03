@@ -77,6 +77,7 @@ pub struct DevicePicture<'a> {
     caption: Option<&'a str>,
     max_height: f32,
     extent: Option<Rect>,
+    margin: f32,
     draggable: bool,
     movable_cards: bool,
 }
@@ -101,6 +102,7 @@ impl<'a> DevicePicture<'a> {
             caption: None,
             max_height: f32::INFINITY,
             extent: None,
+            margin: 0.0,
             draggable: false,
             movable_cards: false,
         }
@@ -126,6 +128,13 @@ impl<'a> DevicePicture<'a> {
         self
     }
 
+    /// Room in points around the [`Self::extent`] for what the app draws there at a fixed size
+    /// (a glyph centered on its edge), so the cards never cover it. Default: none.
+    pub fn margin(mut self, margin: f32) -> Self {
+        self.margin = margin.max(0.0);
+        self
+    }
+
     /// The spots can be dragged (`callouts[i].dragged()`, the pointer through
     /// [`PictureResponse::to_picture`]): for placing them.
     pub fn draggable(mut self, draggable: bool) -> Self {
@@ -147,10 +156,12 @@ impl<'a> DevicePicture<'a> {
         let extent = self
             .extent
             .unwrap_or(Rect::from_min_size(Pos2::ZERO, self.size));
-        let scale = (middle / extent.width().max(1.0))
+        let margin = self.margin.min((middle - 40.0).max(0.0) / 2.0);
+        let scale = ((middle - 2.0 * margin) / extent.width().max(1.0))
             .min(self.max_height / extent.height().max(1.0))
             .max(0.01);
-        let shown_size = extent.size() * scale;
+        // What is shown: the extent and the margin around it.
+        let shown_size = extent.size() * scale + Vec2::splat(2.0 * margin);
 
         let small = FontId::proportional(ui.text_style_height(&egui::TextStyle::Small) + 1.0);
         let body = egui::TextStyle::Body.resolve(ui.style());
@@ -186,8 +197,8 @@ impl<'a> DevicePicture<'a> {
         };
         let shown_left = (width - shown_size.x) / 2.0;
         let origin = Vec2::new(
-            shown_left - extent.min.x * scale,
-            shown_top - extent.min.y * scale,
+            shown_left + margin - extent.min.x * scale,
+            shown_top + margin - extent.min.y * scale,
         );
 
         // Cards stacked per side in the order of their spots, each as near its spot's height
@@ -604,5 +615,32 @@ mod tests {
         let mut order = vec![0, 1, 2];
         group_runs(&mut order, &c);
         assert_eq!(order, [0, 2, 1]);
+    }
+
+    /// Where the picture lands in a 1000 points wide panel with `margin`.
+    fn placed(margin: f32) -> Rect {
+        let ctx = egui::Context::default();
+        let mut picture = Rect::NOTHING;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 800.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            let image = egui::Image::new("file://none.png");
+            picture = DevicePicture::new("t", image, Vec2::new(500.0, 500.0), &[])
+                .margin(margin)
+                .show(ui)
+                .picture;
+        });
+        out.textures_delta.clear();
+        picture
+    }
+
+    #[test]
+    fn the_margin_keeps_room_beside_the_picture() {
+        let (plain, kept) = (placed(0.0), placed(40.0));
+        // Narrower by the margin on each side, and still centered.
+        assert!((plain.width() - kept.width() - 80.0).abs() < 0.5);
+        assert!((plain.center().x - kept.center().x).abs() < 0.5);
     }
 }
