@@ -129,6 +129,10 @@ impl eframe::App for Gallery {
             ui.horizontal(|ui| {
                 gob_ui::toolbar_button(ui, true, icon::FILE_PLUS, "Toolbar button");
                 gob_ui::toolbar_button(ui, false, icon::FLOPPY_DISK, "Disabled");
+                gob_ui::toolbar_button_badged(ui, true, icon::JOYSTICK, icon::PLUS, "Badged");
+                gob_ui::toolbar_menu(ui, true, icon::APP_WINDOW, Some(icon::PLUS), "Menu", |ui| {
+                    let _ = ui.button("Item");
+                });
                 if gob_ui::toolbar_toggle(ui, self.toggled, icon::PLAY, "Toolbar toggle").clicked()
                 {
                     self.toggled = !self.toggled;

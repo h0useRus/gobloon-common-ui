@@ -203,6 +203,60 @@ pub fn toolbar_toggle(
     )
 }
 
+/// [`toolbar_button`] whose icon carries a small `badge` glyph at its lower right, e.g. a
+/// joystick with a plus for "add a virtual joystick".
+pub fn toolbar_button_badged(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    glyph: &str,
+    badge: &str,
+    tooltip: &str,
+) -> egui::Response {
+    let response = toolbar_button(ui, enabled, glyph, tooltip);
+    if ui.is_rect_visible(response.rect) {
+        let color = if enabled {
+            ui.style().interact(&response).fg_stroke.color
+        } else {
+            ui.visuals()
+                .widgets
+                .noninteractive
+                .fg_stroke
+                .color
+                .gamma_multiply(0.5)
+        };
+        let center = response.rect.center() + Vec2::splat(LARGE_ICON_SIZE * 0.36);
+        let painter = ui.painter();
+        // A ring of the background around the badge parts it from the icon below.
+        painter.circle_filled(center, ICON_SIZE * 0.5, ui.visuals().panel_fill);
+        painter.text(
+            center,
+            egui::Align2::CENTER_CENTER,
+            badge,
+            egui::FontId::proportional(ICON_SIZE * 0.8),
+            color,
+        );
+    }
+    response
+}
+
+/// Toolbar button that opens a menu below it.
+pub fn toolbar_menu<R>(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    glyph: &str,
+    badge: Option<&str>,
+    tooltip: &str,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    let response = match badge {
+        Some(badge) => toolbar_button_badged(ui, enabled, glyph, badge, tooltip),
+        None => toolbar_button(ui, enabled, glyph, tooltip),
+    };
+    egui::Popup::menu(&response)
+        .show(add_contents)
+        .map(|inner| inner.inner)
+}
+
 /// [`icon_button`] with a colored icon.
 pub fn icon_button_colored(
     ui: &mut egui::Ui,
