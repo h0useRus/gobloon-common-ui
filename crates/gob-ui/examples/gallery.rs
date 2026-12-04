@@ -41,6 +41,7 @@ fn main() -> eframe::Result {
 struct Gallery {
     dark: bool,
     page: usize,
+    rail_open: bool,
     tab: usize,
     on: bool,
     ticked: bool,
@@ -66,6 +67,7 @@ impl Default for Gallery {
         Self {
             dark: true,
             page: 0,
+            rail_open: false,
             tab: 0,
             on: true,
             ticked: true,
@@ -94,19 +96,32 @@ if speed.value > 0.5 then log(\"fast\") end
 impl eframe::App for Gallery {
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
+        let pages = [
+            (icon::JOYSTICK, "Devices"),
+            (icon::KEYBOARD, "Keys"),
+            (icon::GEAR, "Settings"),
+        ];
+        let open = self.rail_open;
+        let inner = if open {
+            gob_ui::nav_width(root, &pages.map(|(_, label)| label))
+        } else {
+            gob_ui::NAV_ICON_COLUMN
+        };
         egui::Panel::left("rail")
             .resizable(false)
-            .exact_size(60.0)
+            .exact_size(inner + 16.0)
             .show(root, |ui| {
-                ui.vertical_centered(|ui| {
+                ui.add_space(gob_ui::SPACE_S);
+                for (i, (glyph, label)) in pages.into_iter().enumerate() {
+                    if gob_ui::nav_item(ui, self.page == i, glyph, label, open).clicked() {
+                        self.page = i;
+                    }
+                }
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     ui.add_space(gob_ui::SPACE_S);
-                    for (i, glyph) in [icon::JOYSTICK, icon::KEYBOARD, icon::GEAR]
-                        .into_iter()
-                        .enumerate()
-                    {
-                        if gob_ui::nav_toggle(ui, self.page == i, glyph, "Page").clicked() {
-                            self.page = i;
-                        }
+                    let tip = if open { "Hide labels" } else { "Show labels" };
+                    if gob_ui::nav_expander(ui, open, tip).clicked() {
+                        self.rail_open = !open;
                     }
                 });
             });

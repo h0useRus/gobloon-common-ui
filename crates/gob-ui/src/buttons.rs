@@ -13,8 +13,114 @@ pub fn nav_toggle(ui: &mut egui::Ui, selected: bool, glyph: &str, tooltip: &str)
         glyph,
         tooltip,
         LARGE_ICON_SIZE,
-        Vec2::new(44.0, 40.0),
+        Vec2::new(NAV_ICON_COLUMN, NAV_ITEM_HEIGHT),
     )
+}
+
+/// Width of the navigation rail's icon column: a [`nav_item`]'s icon sits in its middle, and
+/// a collapsed rail is this wide inside its margins.
+pub const NAV_ICON_COLUMN: f32 = 44.0;
+const NAV_ITEM_HEIGHT: f32 = 40.0;
+
+/// Entry of the navigation rail: a large icon, and with `expanded` its label beside it, the
+/// item then filling the rail's width; collapsed, the label is the tooltip. The icon keeps its
+/// place either way ([`nav_icon_center`]). An empty `glyph` leaves the icon to the caller.
+pub fn nav_item(
+    ui: &mut egui::Ui,
+    selected: bool,
+    glyph: &str,
+    label: &str,
+    expanded: bool,
+) -> egui::Response {
+    let width = if expanded {
+        ui.available_width().max(NAV_ICON_COLUMN)
+    } else {
+        NAV_ICON_COLUMN
+    };
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(width, NAV_ITEM_HEIGHT), egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
+    });
+    if ui.is_rect_visible(rect) {
+        let visuals = ui.style().interact_selectable(&response, selected);
+        let painter = ui.painter_at(rect);
+        if selected {
+            painter.rect(
+                rect,
+                RADIUS,
+                visuals.weak_bg_fill,
+                visuals.bg_stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        let color = nav_color(ui, &response, selected);
+        painter.text(
+            nav_icon_center(rect),
+            egui::Align2::CENTER_CENTER,
+            glyph,
+            egui::FontId::proportional(LARGE_ICON_SIZE),
+            color,
+        );
+        if expanded {
+            painter.text(
+                egui::pos2(rect.left() + NAV_ICON_COLUMN, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                label,
+                egui::TextStyle::Body.resolve(ui.style()),
+                color,
+            );
+        }
+    }
+    if expanded {
+        response
+    } else {
+        response.on_hover_text(label)
+    }
+}
+
+/// Where a [`nav_item`] of `rect` draws its icon.
+pub fn nav_icon_center(rect: egui::Rect) -> egui::Pos2 {
+    egui::pos2(rect.left() + NAV_ICON_COLUMN / 2.0, rect.center().y)
+}
+
+/// The colour of a [`nav_item`]'s icon and label (also for an icon the caller draws).
+pub fn nav_color(ui: &egui::Ui, response: &egui::Response, selected: bool) -> Color32 {
+    if selected {
+        accent(ui)
+    } else {
+        ui.style().interact(response).fg_stroke.color
+    }
+}
+
+/// The width a navigation rail needs inside its margins to show these labels beside the icons.
+pub fn nav_width(ui: &egui::Ui, labels: &[&str]) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let widest = ui.fonts_mut(|f| {
+        labels
+            .iter()
+            .map(|l| {
+                f.layout_no_wrap(l.to_string(), font.clone(), Color32::WHITE)
+                    .size()
+                    .x
+            })
+            .fold(0.0, f32::max)
+    });
+    NAV_ICON_COLUMN + widest + crate::tokens::SPACE_M
+}
+
+/// Small arrow of the navigation rail that shows or hides the labels of its [`nav_item`]s.
+pub fn nav_expander(ui: &mut egui::Ui, expanded: bool, tooltip: &str) -> egui::Response {
+    let glyph = if expanded {
+        crate::icon::CARET_DOUBLE_LEFT
+    } else {
+        crate::icon::CARET_DOUBLE_RIGHT
+    };
+    ui.add_sized(
+        Vec2::new(NAV_ICON_COLUMN, 24.0),
+        egui::Button::new(RichText::new(glyph).size(ICON_SIZE)).frame(false),
+    )
+    .on_hover_text(tooltip)
 }
 
 /// Icon-only toggle as tall as text fields and dropdowns.
