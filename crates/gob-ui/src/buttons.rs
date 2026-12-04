@@ -214,44 +214,183 @@ pub fn toolbar_button_badged(
 ) -> egui::Response {
     let response = toolbar_button(ui, enabled, glyph, tooltip);
     if ui.is_rect_visible(response.rect) {
-        let color = if enabled {
-            ui.style().interact(&response).fg_stroke.color
-        } else {
-            ui.visuals()
-                .widgets
-                .noninteractive
-                .fg_stroke
-                .color
-                .gamma_multiply(0.5)
-        };
-        let center = response.rect.center() + Vec2::splat(LARGE_ICON_SIZE * 0.36);
-        let painter = ui.painter();
-        // A ring of the background around the badge parts it from the icon below.
-        painter.circle_filled(center, ICON_SIZE * 0.5, ui.visuals().panel_fill);
-        painter.text(
-            center,
-            egui::Align2::CENTER_CENTER,
-            badge,
-            egui::FontId::proportional(ICON_SIZE * 0.8),
-            color,
-        );
+        let color = item_color(ui, &response, enabled, false);
+        paint_badge(ui, response.rect.center(), badge, color);
     }
     response
+}
+
+/// The colour of a toolbar item's icon, badge and label.
+fn item_color(ui: &egui::Ui, response: &egui::Response, enabled: bool, selected: bool) -> Color32 {
+    if !enabled {
+        ui.visuals()
+            .widgets
+            .noninteractive
+            .fg_stroke
+            .color
+            .gamma_multiply(0.5)
+    } else if selected {
+        accent(ui)
+    } else {
+        ui.style().interact(response).fg_stroke.color
+    }
+}
+
+/// A small `badge` glyph at the lower right of an icon drawn around `icon`.
+fn paint_badge(ui: &egui::Ui, icon: egui::Pos2, badge: &str, color: Color32) {
+    let center = icon + Vec2::splat(LARGE_ICON_SIZE * 0.36);
+    let painter = ui.painter();
+    // A ring of the background around the badge parts it from the icon below.
+    painter.circle_filled(center, ICON_SIZE * 0.5, ui.visuals().panel_fill);
+    painter.text(
+        center,
+        egui::Align2::CENTER_CENTER,
+        badge,
+        egui::FontId::proportional(ICON_SIZE * 0.8),
+        color,
+    );
+}
+
+fn labels_id() -> egui::Id {
+    egui::Id::unique("gob-ui-toolbar-labels")
+}
+
+/// Toolbar items show their one-word label under the icon (the app's setting, set every frame
+/// or when it changes).
+pub fn set_toolbar_labels(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(labels_id(), on));
+}
+
+/// Whether toolbar items show their labels ([`set_toolbar_labels`]).
+pub fn toolbar_labels(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(labels_id())).unwrap_or(false)
+}
+
+/// How tall a [`ToolbarItem`] is: taller with labels.
+pub fn toolbar_height(ctx: &egui::Context) -> f32 {
+    if toolbar_labels(ctx) {
+        TOOLBAR_BUTTON + 14.0
+    } else {
+        TOOLBAR_BUTTON
+    }
+}
+
+/// A button of the main toolbar: an icon (with an optional badge glyph), a one-word label under
+/// it while [`toolbar_labels`] is on, and a tooltip. With [`Self::selected`] it is a toggle.
+pub struct ToolbarItem<'a> {
+    glyph: &'a str,
+    badge: Option<&'a str>,
+    label: &'a str,
+    tooltip: &'a str,
+    enabled: bool,
+    selected: Option<bool>,
+}
+
+impl<'a> ToolbarItem<'a> {
+    pub fn new(glyph: &'a str, label: &'a str, tooltip: &'a str) -> Self {
+        Self {
+            glyph,
+            badge: None,
+            label,
+            tooltip,
+            enabled: true,
+            selected: None,
+        }
+    }
+
+    /// A small glyph at the icon's lower right (a plus for "add", a minus for "remove").
+    pub fn badge(mut self, badge: &'a str) -> Self {
+        self.badge = Some(badge);
+        self
+    }
+
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// A toggle, on or off.
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = Some(selected);
+        self
+    }
+
+    pub fn show(self, ui: &mut egui::Ui) -> egui::Response {
+        if !toolbar_labels(ui.ctx()) || self.label.is_empty() {
+            return match (self.selected, self.badge) {
+                (Some(on), _) => {
+                    ui.add_enabled_ui(self.enabled, |ui| {
+                        toolbar_toggle(ui, on, self.glyph, self.tooltip)
+                    })
+                    .inner
+                }
+                (None, Some(badge)) => {
+                    toolbar_button_badged(ui, self.enabled, self.glyph, badge, self.tooltip)
+                }
+                (None, None) => toolbar_button(ui, self.enabled, self.glyph, self.tooltip),
+            }
+            // Why it cannot be used now, too (a disabled button says nothing otherwise).
+            .on_disabled_hover_text(self.tooltip);
+        }
+        let font = egui::TextStyle::Small.resolve(ui.style());
+        let galley = ui
+            .fonts_mut(|f| f.layout_no_wrap(self.label.to_string(), font.clone(), Color32::WHITE));
+        let size = Vec2::new(
+            (galley.size().x + 8.0).max(TOOLBAR_BUTTON),
+            toolbar_height(ui.ctx()),
+        );
+        let sense = if self.enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        let (rect, response) = ui.allocate_exact_size(size, sense);
+        let selected = self.selected.unwrap_or(false);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::Button, self.enabled, selected, self.label)
+        });
+        if ui.is_rect_visible(rect) {
+            if selected {
+                let visuals = ui.style().interact_selectable(&response, true);
+                ui.painter().rect(
+                    rect,
+                    RADIUS,
+                    visuals.weak_bg_fill,
+                    visuals.bg_stroke,
+                    egui::StrokeKind::Inside,
+                );
+            }
+            let color = item_color(ui, &response, self.enabled, selected);
+            let icon = egui::pos2(rect.center().x, rect.top() + TOOLBAR_BUTTON / 2.0 - 1.0);
+            ui.painter().text(
+                icon,
+                egui::Align2::CENTER_CENTER,
+                self.glyph,
+                egui::FontId::proportional(LARGE_ICON_SIZE),
+                color,
+            );
+            if let Some(badge) = self.badge {
+                paint_badge(ui, icon, badge, color);
+            }
+            ui.painter().text(
+                egui::pos2(rect.center().x, rect.bottom() - 2.0),
+                egui::Align2::CENTER_BOTTOM,
+                self.label,
+                font,
+                color,
+            );
+        }
+        response.on_hover_text(self.tooltip)
+    }
 }
 
 /// Toolbar button that opens a menu below it.
 pub fn toolbar_menu<R>(
     ui: &mut egui::Ui,
-    enabled: bool,
-    glyph: &str,
-    badge: Option<&str>,
-    tooltip: &str,
+    item: ToolbarItem<'_>,
     add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> Option<R> {
-    let response = match badge {
-        Some(badge) => toolbar_button_badged(ui, enabled, glyph, badge, tooltip),
-        None => toolbar_button(ui, enabled, glyph, tooltip),
-    };
+    let response = item.show(ui);
     egui::Popup::menu(&response)
         .show(add_contents)
         .map(|inner| inner.inner)
