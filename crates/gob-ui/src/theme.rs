@@ -2,7 +2,7 @@
 
 use egui::{Color32, CornerRadius, Vec2};
 
-use crate::tokens::RADIUS;
+use crate::tokens::{RADIUS, SPACE_XS};
 
 /// The colors an app brings: its accent and three backgrounds.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -70,6 +70,10 @@ pub fn apply(ctx: &egui::Context, palettes: &Palettes, preference: egui::ThemePr
         s.spacing.item_spacing = Vec2::new(8.0, 6.0);
         s.spacing.button_padding = Vec2::new(10.0, 5.0);
         s.spacing.interact_size.y = 26.0;
+        // Floating scroll bars keep fading in and out, but scroll areas leave room for one at
+        // its widest (hovered) plus a gap: buttons at a panel's edge are never under it.
+        let scroll = &mut s.spacing.scroll;
+        scroll.floating_allocated_width = scroll.bar_width + SPACE_XS;
     });
     ctx.set_theme(preference);
 }
