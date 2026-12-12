@@ -35,6 +35,7 @@ pub struct Spin<'a, T> {
     prefix: String,
     suffix: String,
     width: Option<f32>,
+    thousands: Option<char>,
 }
 
 impl<'a, T: egui::emath::Numeric> Spin<'a, T> {
@@ -48,6 +49,7 @@ impl<'a, T: egui::emath::Numeric> Spin<'a, T> {
             prefix: String::new(),
             suffix: String::new(),
             width: None,
+            thousands: None,
         }
     }
 
@@ -76,6 +78,13 @@ impl<'a, T: egui::emath::Numeric> Spin<'a, T> {
 
     pub fn suffix(mut self, suffix: impl ToString) -> Self {
         self.suffix = suffix.to_string();
+        self
+    }
+
+    /// Groups the digits by thousands with `sep` (`1,234.50`) while the field is not being
+    /// edited. Typed text may hold it too; with ',' as `sep` a comma is no decimal point.
+    pub fn thousands(mut self, sep: char) -> Self {
+        self.thousands = Some(sep);
         self
     }
 
@@ -115,7 +124,15 @@ impl<T: egui::emath::Numeric> egui::Widget for Spin<'_, T> {
             let f = 10f64.powi(decimals as i32);
             (v * f).round() / f + 0.0
         };
-        let format = |v: f64| format!("{}{:.decimals$}{}", self.prefix, shown(v), self.suffix);
+        let thousands = self.thousands;
+        let format = |v: f64| {
+            let digits = format!("{:.decimals$}", shown(v));
+            let digits = match thousands {
+                Some(sep) => group(&digits, sep),
+                None => digits,
+            };
+            format!("{}{digits}{}", self.prefix, self.suffix)
+        };
         let current = self.value.to_f64();
 
         let h = ui.spacing().interact_size.y;
@@ -182,7 +199,7 @@ impl<T: egui::emath::Numeric> egui::Widget for Spin<'_, T> {
             // Edit the bare number.
             text = format!("{:.decimals$}", shown(current));
         }
-        let typed = text.trim().replace(',', ".").parse::<f64>().ok();
+        let typed = parse(&text, thousands);
         let mut value = current;
         if response.changed()
             && let Some(v) = typed.filter(|v| (min..=max).contains(v))
@@ -286,5 +303,59 @@ impl<T: egui::emath::Numeric> egui::Widget for Spin<'_, T> {
             response.mark_changed();
         }
         response
+    }
+}
+
+/// `1234567.5` -> `1,234,567.5` with ',' as `sep`; the sign and decimals stay.
+fn group(digits: &str, sep: char) -> String {
+    let (sign, rest) = match digits.strip_prefix('-') {
+        Some(r) => ("-", r),
+        None => ("", digits),
+    };
+    let (whole, frac) = match rest.find('.') {
+        Some(i) => rest.split_at(i),
+        None => (rest, ""),
+    };
+    let mut out = String::from(sign);
+    for (i, c) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i).is_multiple_of(3) {
+            out.push(sep);
+        }
+        out.push(c);
+    }
+    out.push_str(frac);
+    out
+}
+
+/// The typed number: thousands separators and spaces dropped, a comma read as the decimal point
+/// unless it separates thousands.
+fn parse(text: &str, thousands: Option<char>) -> Option<f64> {
+    let mut t: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace() && Some(*c) != thousands)
+        .collect();
+    if thousands != Some(',') {
+        t = t.replace(',', ".");
+    }
+    t.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{group, parse};
+
+    #[test]
+    fn groups_thousands() {
+        assert_eq!(group("1234567.50", ','), "1,234,567.50");
+        assert_eq!(group("-1000", ','), "-1,000");
+        assert_eq!(group("999.9", ','), "999.9");
+    }
+
+    #[test]
+    fn parses_grouped_and_plain() {
+        assert_eq!(parse("8,500.25", Some(',')), Some(8500.25));
+        assert_eq!(parse(" 8 500 ", Some(',')), Some(8500.0));
+        assert_eq!(parse("2,5", None), Some(2.5));
+        assert_eq!(parse("x", None), None);
     }
 }
